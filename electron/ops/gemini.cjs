@@ -60,8 +60,9 @@ function geminiMessage(parts, finishReason, usage = {}) {
       reasoningTokens: usage.thoughtsTokenCount || 0, cachedTokens: usage.cachedContentTokenCount || 0 } }
 }
 
-async function completeGemini(config, messages, { tools, signal, json, onEvent }) {
-  const client = await geminiClient(config)
+async function completeGemini(config, messages, { tools, signal, json, onEvent, client: injectedClient } = {}) {
+  signal?.throwIfAborted()
+  const client = injectedClient || await geminiClient(config)
   const { contents, systemInstruction } = geminiInput(messages)
   const request = { model: config.name, contents, config: { systemInstruction, abortSignal: signal,
     automaticFunctionCalling: { disable: true },
@@ -73,6 +74,7 @@ async function completeGemini(config, messages, { tools, signal, json, onEvent }
         : { thinkingLevel: config.reasoningEffort.toUpperCase(), includeThoughts: true } } : {}) } }
   if (!onEvent) {
     const result = await client.models.generateContent(request)
+    signal?.throwIfAborted()
     return geminiMessage(result.candidates?.[0]?.content?.parts || [], result.candidates?.[0]?.finishReason, result.usageMetadata)
   }
   const parts = []
@@ -82,12 +84,14 @@ async function completeGemini(config, messages, { tools, signal, json, onEvent }
     signal?.throwIfAborted()
     const candidate = chunk.candidates?.[0]
     for (const part of candidate?.content?.parts || []) {
+      signal?.throwIfAborted()
       parts.push(part)
       if (part.text) onEvent({ type: part.thought ? 'reasoning' : 'text', delta: part.text })
     }
     finishReason = candidate?.finishReason || finishReason
     usage = chunk.usageMetadata || usage
   }
+  signal?.throwIfAborted()
   return geminiMessage(parts, finishReason, usage)
 }
 

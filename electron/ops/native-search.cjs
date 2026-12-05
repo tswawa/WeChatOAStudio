@@ -49,10 +49,10 @@ function cleanSources(values, limit = Infinity) {
 }
 
 async function defaultClient(model) {
-  if (model.apiFormat === 'anthropic') return require('./anthropic.cjs').anthropicClient(model, 45000)
-  if (model.apiFormat === 'gemini') return require('./gemini.cjs').geminiClient(model, 45000)
+  if (model.apiFormat === 'anthropic') return require('./anthropic.cjs').anthropicClient(model)
+  if (model.apiFormat === 'gemini') return require('./gemini.cjs').geminiClient(model)
   const { default: OpenAI } = await import('openai')
-  return new OpenAI({ apiKey: model.apiKey, baseURL: model.baseUrl, timeout: 45000, maxRetries: 0 })
+  return new OpenAI({ apiKey: model.apiKey, baseURL: model.baseUrl, timeout: 600000, maxRetries: 0 })
 }
 
 function createNativeSearch({ settings, clientFactory = defaultClient } = {}) {
@@ -66,6 +66,7 @@ function createNativeSearch({ settings, clientFactory = defaultClient } = {}) {
     if (format === 'anthropic') {
       const result = await client.messages.create({ model: model.name, max_tokens: 4096,
         messages: [{ role: 'user', content: prompt }], tools: [{ type: 'web_search_20250305', name: 'web_search' }] }, { signal })
+      signal?.throwIfAborted()
       if (result.stop_reason !== 'end_turn') throw new Error('原生搜索响应未完成，未切换搜索源')
       const searched = result.content?.some(part => part.type === 'server_tool_use' && part.name === 'web_search')
       for (const part of result.content || []) {
@@ -84,6 +85,7 @@ function createNativeSearch({ settings, clientFactory = defaultClient } = {}) {
     } else if (format === 'gemini') {
       const result = await client.models.generateContent({ model: model.name, contents: prompt,
         config: { tools: [{ googleSearch: {} }], abortSignal: signal } })
+      signal?.throwIfAborted()
       const candidate = result.candidates?.[0]
       if (candidate?.finishReason !== 'STOP') throw new Error('原生搜索响应未完成，未切换搜索源')
       text = (candidate.content?.parts || []).map(part => part.thought ? '' : part.text || '').join('')
@@ -96,6 +98,7 @@ function createNativeSearch({ settings, clientFactory = defaultClient } = {}) {
         include: ['web_search_call.action.sources'], stream: true, store: false }, { signal })
       let completed
       for await (const event of stream) {
+        signal?.throwIfAborted()
         if (event.type === 'response.completed') completed = event.response
         if (['error', 'response.failed', 'response.incomplete'].includes(event.type)) {
           const failure = new Error(event.message || event.response?.error?.message || '原生搜索响应未完成')
@@ -112,6 +115,7 @@ function createNativeSearch({ settings, clientFactory = defaultClient } = {}) {
       const stream = await client.chat.completions.create({ model: model.name,
         messages: [{ role: 'user', content: prompt }], web_search_options: {}, stream: true }, { signal })
       for await (const chunk of stream) {
+        signal?.throwIfAborted()
         const delta = chunk.choices?.[0]?.delta || chunk.choices?.[0]?.message || {}
         if (delta.content) text += delta.content
         for (const annotation of delta.annotations || []) {
@@ -122,6 +126,7 @@ function createNativeSearch({ settings, clientFactory = defaultClient } = {}) {
         }
       }
     }
+    signal?.throwIfAborted()
     const results = cleanSources(references)
     if (results.length) return { results, summary: text.slice(0, 4000), format }
     if (nativeDenial(text)) throw new NativeSearchUnsupported('接口明确表示没有原生联网搜索能力')
@@ -138,21 +143,27 @@ function createNativeSearch({ settings, clientFactory = defaultClient } = {}) {
       if (previous?.unsupported && Date.now() - previous.at < 10 * 60 * 1000) {
         return { supported: false, reason: previous.reason, checkedAt: previous.at }
       }
-      const combined = AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(45000)])
+      // Search shares the ordinary model transport timeout; only its owning turn cancels the whole operation.
+      const signal = options.signal
+      signal?.throwIfAborted()
       const client = await clientFactory(config)
+      signal?.throwIfAborted()
       const formats = previous?.format ? [previous.format] : ['anthropic', 'gemini'].includes(config.apiFormat)
         ? [config.apiFormat] : [config.apiFormat, config.apiFormat === 'responses' ? 'chat-completions' : 'responses']
       const reasons = []
       options.progress?.('正在检查模型原生联网搜索')
       for (const format of formats) {
-        combined.throwIfAborted()
+        signal?.throwIfAborted()
         try {
-          const result = await invoke(format, client, config, query, { ...options, signal: combined })
+          const result = await invoke(format, client, config, query, { ...options, signal })
+          signal?.throwIfAborted()
           capabilities.set(key, { format, at: Date.now() })
           return { supported: true, provider: '模型原生搜索', ...result, fetchedAt: Date.now() }
         } catch (error) {
-          if (options.signal?.aborted) throw options.signal.reason
-          if (combined.aborted) throw new Error('模型原生搜索超时，未自动降级搜索源，请稍后重试')
+          if (signal?.aborted) throw signal.reason
+          if (/Timeout/.test(error.name || '')) throw Object.assign(
+            new Error('模型服务的搜索连接等待超时，本次未切换搜索源或重复请求'),
+            { code: 'NATIVE_SEARCH_TRANSPORT_TIMEOUT', ...(error.status ? { status: error.status } : {}) })
           if (!(error instanceof NativeSearchUnsupported) && !unsupported(error)) {
             if ([401, 403, 429].includes(error.status)) throw new Error(`模型原生搜索访问受限（HTTP ${error.status}），未降级搜索源`)
             throw new Error(`模型原生搜索失败${error.status ? `（HTTP ${error.status}）` : ''}，未降级搜索源：${error.message}`)

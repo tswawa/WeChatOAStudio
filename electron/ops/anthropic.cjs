@@ -57,8 +57,9 @@ async function anthropicClient(model, timeout = 600000) {
   return new Anthropic({ apiKey: model.apiKey, baseURL, timeout, maxRetries: 0 })
 }
 
-async function completeAnthropic(config, messages, { tools, signal, json, onEvent }) {
-  const client = await anthropicClient(config)
+async function completeAnthropic(config, messages, { tools, signal, json, onEvent, client: injectedClient } = {}) {
+  signal?.throwIfAborted()
+  const client = injectedClient || await anthropicClient(config)
   const input = anthropicInput(messages)
   const request = { model: config.name, ...input, max_tokens: Math.min(16384, modelBudget(config).output),
     ...(json ? { system: input.system + '\n只返回一个有效 JSON 对象，不使用代码围栏。' } : {}),
@@ -66,14 +67,22 @@ async function completeAnthropic(config, messages, { tools, signal, json, onEven
       input_schema: tool.function.parameters })), tool_choice: { type: 'auto' } } : {}),
     ...(config.reasoningEffort === 'none' ? { thinking: { type: 'disabled' } }
       : config.reasoningEffort ? { output_config: { effort: config.reasoningEffort } } : {}) }
-  if (!onEvent) return anthropicMessage(await client.messages.create(request, { signal }))
+  if (!onEvent) {
+    const result = await client.messages.create(request, { signal })
+    signal?.throwIfAborted()
+    return anthropicMessage(result)
+  }
   const stream = client.messages.stream(request, { signal })
   for await (const event of stream) {
+    signal?.throwIfAborted()
     if (event.type !== 'content_block_delta') continue
     if (event.delta.type === 'text_delta') onEvent({ type: 'text', delta: event.delta.text })
     if (event.delta.type === 'thinking_delta') onEvent({ type: 'reasoning', delta: event.delta.thinking })
   }
-  return anthropicMessage(await stream.finalMessage())
+  signal?.throwIfAborted()
+  const result = await stream.finalMessage()
+  signal?.throwIfAborted()
+  return anthropicMessage(result)
 }
 
 module.exports = { anthropicInput, anthropicMessage, anthropicClient, completeAnthropic }

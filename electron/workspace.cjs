@@ -80,10 +80,10 @@ function createWorkspaceService({ dbPath, mp, ops, accounts, notify }) {
     notify(id);
   }
 
-  function snapshot(id) {
+  function snapshot(id, options = {}) {
     if (!accounts.find(id)) throw new Error('公众号不存在');
     const content = data(id);
-    const local = ops.snapshot(id);
+    const local = ops.snapshot(id, options);
     const meta = new Map(metaList.all(id).map((row) => [row.draft_id, JSON.parse(row.body)]));
     return { ...content, ...local, messages: content.messages, chatMessages: local.messages,
       api: mp.getApiConfig(id), apiPublications: mp.getApiPublications?.(id) || [], syncing: Boolean(pending.get(id)?.size),
@@ -160,7 +160,7 @@ function createWorkspaceService({ dbPath, mp, ops, accounts, notify }) {
   async function handle(action, id, payload = {}) {
     if (closed) throw new Error('应用正在关闭');
     if (!accounts.find(id)) throw new Error('请先登录公众号');
-    if (action === 'workspace.get') return snapshot(id);
+    if (action === 'workspace.get') return snapshot(id, payload);
     if (action === 'content.refresh') return refresh(id, payload);
     if (action === 'content.drafts') return mp.listDrafts(id);
     if (action === 'content.getDraft') return mp.getDraft(id, payload.draftId);

@@ -1,5 +1,5 @@
 // Map Bot history and real reasoning streams to the stateless Responses protocol.
-const { responsesStream, usageValue } = require('../bot/model-stream.cjs')
+const { responsesStream, usageValue, isContextLimitError } = require('../bot/model-stream.cjs')
 function inputItems(messages) {
   const input = []
   for (const message of messages) {
@@ -26,7 +26,13 @@ function inputItems(messages) {
   return input
 }
 
-function responseMessage(response) {
+function responseMessage(response, { requireComplete = false } = {}) {
+  if (isContextLimitError(response.error)) {
+    throw Object.assign(new Error('模型上下文已满，需要整理后继续'), { code: 'MODEL_CONTEXT_LIMIT' })
+  }
+  if (requireComplete && response.status !== 'completed') {
+    throw Object.assign(new Error('模型响应没有完成标记，本次不采纳未完成的内容'), { code: 'MODEL_OUTPUT_INCOMPLETE' })
+  }
   if (['failed', 'incomplete'].includes(response.status) || response.error) {
     throw new Error('模型响应未完成，请检查思考强度和服务商状态')
   }
@@ -49,7 +55,8 @@ function responseMessage(response) {
   }
 }
 
-async function completeResponses(client, config, messages, { tools, signal, json, onEvent }) {
+async function completeResponses(client, config, messages, { tools, signal, json, onEvent, requireComplete } = {}) {
+  signal?.throwIfAborted()
   const request = {
     model: config.name,
     input: inputItems(messages),
@@ -62,15 +69,16 @@ async function completeResponses(client, config, messages, { tools, signal, json
       },
     } : {}),
     ...(tools ? {
-      tools: tools.map((tool) => ({ type: 'function', ...tool.function, strict: false })),
+      tools: tools.map((tool) => ({ type: 'function', ...tool.function, strict: tool.function.strict === true })),
       tool_choice: 'auto',
     } : {}),
     ...(json ? { text: { format: { type: 'json_object' } } } : {}),
     ...(onEvent ? { stream: true } : {}),
   }
   const streamOrResponse = await client.responses.create(request, { signal })
-  const result = onEvent ? await responsesStream(streamOrResponse, onEvent) : streamOrResponse
-  return responseMessage(result)
+  const result = onEvent ? await responsesStream(streamOrResponse, onEvent, { signal }) : streamOrResponse
+  signal?.throwIfAborted()
+  return responseMessage(result, { requireComplete })
 }
 
 module.exports = { inputItems, responseMessage, completeResponses }

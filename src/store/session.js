@@ -87,7 +87,8 @@ export async function logoutCurrent() {
 }
 
 function persist() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(session))
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(session)) }
+  catch { console.warn('演示登录记录无法持久保存，本次会话仍可使用') }
 }
 
 function restore() {
@@ -95,8 +96,7 @@ function restore() {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')
     if (saved?.loggedIn) Object.assign(session, saved)
   } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error
-    console.warn('演示登录记录无法读取：', error.message)
+    console.warn('演示登录记录无法读取，使用当前会话：', error.message)
   }
 }
 

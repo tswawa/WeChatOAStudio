@@ -1,46 +1,41 @@
 <!-- Drafts are keyed by account/session, and a failed send retains text and attachment references. -->
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowUp, Square, Paperclip, LoaderCircle } from 'lucide-vue-next'
 import ChatQuickTasks from './ChatQuickTasks.vue'
 import ChatAttachments from './ChatAttachments.vue'
-import { composerDraft } from '../../assistant/composerDrafts.js'
+import { composerDraft, composerDraftKey, clearComposerSubmission } from '../../assistant/composerDrafts.js'
 import { session } from '../../store/session.js'
 import { ws } from '../../store/workspace.js'
 import { invokeAction } from '../../services/workspace.js'
 import { isDesktop } from '../../services/desktop.js'
 const props = defineProps({ busy: Boolean, disabled: Boolean, submit: Function })
 const emit = defineEmits(['send', 'stop'])
-const draft = computed(() => composerDraft(session.accountId + ':' + (ws.value.bot?.session?.id || 'new')))
+const draft = computed(() => composerDraft(composerDraftKey(session.accountId, ws.value.bot?.session?.id)))
 const inputRef = ref(null), fileRef = ref(null), uploading = ref(false), sending = ref(false), error = ref(''), dragging = ref(false)
-let submitted = null
+let viewEpoch = 0
 function resize() { if (inputRef.value) { inputRef.value.style.height = 'auto'; inputRef.value.style.height = `${Math.min(220, Math.max(88, inputRef.value.scrollHeight))}px` } }
 function choose(content) { draft.value.text = content; nextTick(() => { resize(); inputRef.value?.focus() }) }
-function clearSubmitted() {
-  if (!submitted) return
-  if (submitted.draft.text === submitted.text) submitted.draft.text = ''
-  submitted.draft.attachments = submitted.draft.attachments.filter(item => !submitted.ids.includes(item.id))
-  nextTick(resize)
-}
-watch(() => ws.value.chatMessages?.filter(message => message.role === 'user').at(-1)?.id, () => {
-  const last = ws.value.chatMessages?.filter(message => message.role === 'user').at(-1)
-  if (submitted && last?.text === (submitted.text.trim() || '请查看附件。') && submitted.ids.every(id => last.attachments?.some(item => item.id === id))) clearSubmitted()
-})
 async function send() {
-  const target = draft.value, value = target.text.trim()
+  const target = draft.value, value = target.text.trim(), epoch = viewEpoch
   if ((!value && !target.attachments.length) || props.busy || props.disabled || sending.value || uploading.value) return
   error.value = ''; sending.value = true
   const payload = { text: value, attachmentIds: target.attachments.map(item => item.id) }
-  submitted = { draft: target, text: target.text, ids: payload.attachmentIds }
+  target.submission = { text: target.text, ids: payload.attachmentIds,
+    previousIds: (ws.value.chatMessages || []).filter(message => message.role === 'user').map(message => message.id) }
+  const submitted = target.submission
   try {
     const accepted = props.submit ? await props.submit(isDesktop ? payload : value) : (emit('send', isDesktop ? payload : value), true)
-    if (accepted !== false) clearSubmitted()
-  } catch (cause) { error.value = cause.message }
-  finally { sending.value = false; submitted = null }
+    if (accepted !== false) clearComposerSubmission(target, submitted)
+  } catch (cause) { if (epoch === viewEpoch) error.value = cause.message }
+  finally {
+    if (epoch === viewEpoch) { sending.value = false; nextTick(resize) }
+    if (target.submission === submitted) target.submission = null
+  }
 }
 async function files(list) {
   if (uploading.value || props.disabled || props.busy || !list.length) return
-  const target = draft.value, accountId = session.accountId
+  const target = draft.value, accountId = session.accountId, epoch = viewEpoch
   if (!isDesktop) { error.value = '文件附件需要桌面版'; return }
   uploading.value = true; error.value = ''
   try {
@@ -49,13 +44,22 @@ async function files(list) {
       const item = await invokeAction('chat.attachment.prepare', { name: file.name, mimeType: file.type, bytes: [...new Uint8Array(await file.arrayBuffer())] }, accountId)
       target.attachments.push(item)
     }
-  } catch (cause) { error.value = cause.message }
-  finally { uploading.value = false; if (fileRef.value) fileRef.value.value = '' }
+  } catch (cause) { if (epoch === viewEpoch) error.value = cause.message }
+  finally {
+    if (epoch === viewEpoch) { uploading.value = false; if (fileRef.value) fileRef.value.value = '' }
+  }
 }
 function paste(event) { const list = [...(event.clipboardData?.files || [])]; if (list.length) { event.preventDefault(); void files(list) } }
 function drop(event) { dragging.value = false; const list = [...(event.dataTransfer?.files || [])]; if (list.length) { event.preventDefault(); void files(list) } }
 function onKeydown(event) { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void send() } }
-watch(() => draft.value, () => nextTick(resize))
+watch(() => draft.value, () => {
+  viewEpoch += 1
+  uploading.value = false; sending.value = false; error.value = ''; dragging.value = false
+  if (fileRef.value) fileRef.value.value = ''
+  nextTick(resize)
+}, { flush: 'sync' })
+watch(() => draft.value.text, () => nextTick(resize))
+onBeforeUnmount(() => { viewEpoch += 1 })
 </script>
 <template>
   <div class="composer" :class="{ dragging }" @dragenter.prevent="dragging = true" @dragover.prevent @dragleave.self="dragging = false" @drop="drop">

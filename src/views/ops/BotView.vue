@@ -1,6 +1,6 @@
 <!-- One persistent Bot chat for general conversation and Official Account operations. -->
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { LoaderCircle, Settings } from 'lucide-vue-next'
 import ChatMessage from './ChatMessage.vue'
@@ -14,11 +14,18 @@ import { db, ws, executeAction } from '../../store/workspace.js'
 import { isDesktop } from '../../services/desktop.js'
 import { invokeAction } from '../../services/workspace.js'
 import { confirmAction } from '../../store/ui.js'
+import { session } from '../../store/session.js'
 
 const router = useRouter()
 const listRef = ref(null)
 const sendError = ref('')
 const resetting = ref(false)
+let viewEpoch = 0
+watch([() => session.accountId, () => ws.value.bot?.session?.id], () => {
+  viewEpoch += 1
+  sendError.value = ''; resetting.value = false
+}, { flush: 'sync' })
+onBeforeUnmount(() => { viewEpoch += 1 })
 const bot = computed(() => ws.value.bot || {})
 const empty = computed(() => !chat.value.messages.length && !working.value)
 const working = computed(() => chat.value.busy || bot.value.busy || resetting.value)
@@ -37,8 +44,9 @@ const focusDraft = computed(() => chat.value.focusDraftId
   && (ws.value.drafts.find((item) => item.id === chat.value.focusDraftId) || { title: '已选草稿' }))
 
 function scrollToEnd() {
+  const epoch = viewEpoch
   nextTick(() => {
-    if (listRef.value) listRef.value.scrollTop = listRef.value.scrollHeight
+    if (epoch === viewEpoch && listRef.value) listRef.value.scrollTop = listRef.value.scrollHeight
   })
 }
 
@@ -46,12 +54,13 @@ async function send(text) {
   if (working.value || elsewhereBusy.value || composerLocked.value) return false
   sendError.value = ''
   if (isDesktop) {
+    const epoch = viewEpoch
     try {
       await sendMessage(text)
-      scrollToEnd()
+      if (epoch === viewEpoch) scrollToEnd()
       return true
     } catch (error) {
-      sendError.value = error.message
+      if (epoch === viewEpoch) sendError.value = error.message
       console.error('发送助手消息失败：', error)
       return false
     }
@@ -59,7 +68,9 @@ async function send(text) {
   pushUser(text)
   setBusy(true)
   scrollToEnd()
+  const epoch = viewEpoch, state = chat.value
   setTimeout(() => {
+    if (epoch !== viewEpoch) { state.busy = false; return }
     handleInput(text)
     setBusy(false)
     scrollToEnd()
@@ -70,39 +81,43 @@ async function send(text) {
 async function newConversation() {
   if (navigationLocked.value) return
   resetting.value = true
+  const epoch = viewEpoch
   try {
     await clearChat()
-    sendError.value = ''
+    if (epoch === viewEpoch) sendError.value = ''
   } finally {
-    resetting.value = false
+    if (epoch === viewEpoch) resetting.value = false
   }
 }
 
 async function sessionAction(action, payload) {
   if (navigationLocked.value) return
   resetting.value = true
+  const epoch = viewEpoch, accountId = session.accountId, state = chat.value
   try {
-    await executeAction(action, payload)
-    chat.value.focusDraftId = null
-    sendError.value = ''
+    await executeAction(action, payload, accountId)
+    state.focusDraftId = null
+    if (epoch === viewEpoch) sendError.value = ''
   } catch (error) {
-    sendError.value = error.message
+    if (epoch === viewEpoch) sendError.value = error.message
   } finally {
-    resetting.value = false
+    if (epoch === viewEpoch) resetting.value = false
   }
 }
 
 async function deleteSession(item) {
-  if (await confirmAction({ title: '删除会话', message: `删除「${item.title}」及其聊天记录？长期记忆保留。` })) {
+  const epoch = viewEpoch
+  if (await confirmAction({ title: '删除会话', message: `删除「${item.title}」及其聊天记录？长期记忆保留。` }) && epoch === viewEpoch) {
     await sessionAction('chat.session.delete', { id: item.id })
   }
 }
 
 async function stop() {
+  const epoch = viewEpoch, accountId = session.accountId
   try {
-    await invokeAction('chat.stop')
+    await invokeAction('chat.stop', {}, accountId)
   } catch (error) {
-    sendError.value = error.message
+    if (epoch === viewEpoch) sendError.value = error.message
   }
 }
 

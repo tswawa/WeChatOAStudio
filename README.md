@@ -1,4 +1,10 @@
-# WeChatOAStudio
+# WeChatOAStudio 社区版
+
+本版为0.3.15社区维护版，基于原公开API版整理。本次只保留原有公开能力，补充适用的Bot上下文、工具回执、兼容性和性能修复。自用开发版的AGY、选题库、新截图工具、本地多篇组稿和原生编辑器自动化不在本版中。
+
+应用首次打开会显示作者说明，可直接关闭或选择永久不再提示；页脚可随时重新打开。说明内的自用开发版截图只是预览，不代表本版包含相应功能。不要求Star、加群或付费才能使用。
+
+本版使用独立的`mp-ops-community`数据目录和应用标识，不读取、覆盖或自动迁移旧版/自用版账号资料。首次使用需要重新登录公众号、配置自己的API。原数据保留在原位置，迁移前先做完整备份，勿让不同版本同时打开同一数据库。
 
 AI 驱动的微信公众号内容自动化工作台。Bot 可以自行上网搜集资料、核对来源、撰写文稿、寻找配图、套用模板，并按作者授权自动保存和发送文章。
 
@@ -159,22 +165,18 @@ Bot 可以搜索网页、阅读指定来源，并从文章、仓库 README 或�
 
 ## 安装
 
-当前版本为 **0.3.14**，提供 Windows x64 桌面包。
+当前版本为 **0.3.15社区维护版**，支持Windows x64。
 
 | 文件 | 下载 |
 | --- | --- |
-| Windows 安装器 | [WeChatOAStudio-Setup-0.3.14.exe](https://github.com/tswawa/WeChatOAStudio/releases/download/v0.3.14/WeChatOAStudio-Setup-0.3.14.exe) |
-| Windows 免安装压缩包 | [WeChatOAStudio-0.3.14-win-x64.zip](https://github.com/tswawa/WeChatOAStudio/releases/download/v0.3.14/WeChatOAStudio-0.3.14-win-x64.zip) |
-| 源码压缩包 | [WeChatOAStudio-0.3.14-source.zip](https://github.com/tswawa/WeChatOAStudio/releases/download/v0.3.14/WeChatOAStudio-0.3.14-source.zip) |
-| 文件校验值 | [SHA256SUMS.txt](https://github.com/tswawa/WeChatOAStudio/releases/download/v0.3.14/SHA256SUMS.txt) |
+| Windows安装器 | [WeChatOAStudio-Community-Setup-0.3.15.exe](https://github.com/tswawa/WeChatOAStudio/releases/download/v0.3.15/WeChatOAStudio-Community-Setup-0.3.15.exe) |
+| Windows免安装包 | [WeChatOAStudio-Community-0.3.15-win-x64.zip](https://github.com/tswawa/WeChatOAStudio/releases/download/v0.3.15/WeChatOAStudio-Community-0.3.15-win-x64.zip) |
+| 本版源码 | [WeChatOAStudio-Community-0.3.15-source.zip](https://github.com/tswawa/WeChatOAStudio/releases/download/v0.3.15/WeChatOAStudio-Community-0.3.15-source.zip) |
+| 文件校验 | [SHA256SUMS.txt](https://github.com/tswawa/WeChatOAStudio/releases/download/v0.3.15/SHA256SUMS.txt) |
 
-使用安装器时，运行后选择安装目录。使用免安装包时，解压完整目录，运行其中的 `WeChatOAStudio.exe`。
+免安装目录中的程序名称为`WeChatOAStudio Community.exe`，应与自用版分别安装。此前0.3.14旧Release不包含本次修复，请勿把旧包当作新版使用。
 
-包体未配置代码签名证书，Windows 可能显示未知发布者提示。可先对照 `SHA256SUMS.txt` 核对文件：
-
-```powershell
-Get-FileHash .\WeChatOAStudio-Setup-0.3.14.exe -Algorithm SHA256
-```
+包体未配置代码签名证书。下载后请对照本版`SHA256SUMS.txt`核对文件，不覆盖或冒用旧Release。
 
 ## 首次使用
 
@@ -207,8 +209,8 @@ Get-FileHash .\WeChatOAStudio-Setup-0.3.14.exe -Algorithm SHA256
 
 | 数据 | 默认位置 |
 | --- | --- |
-| 账号、Bot 会话、任务、模板、设置、附件与微信会话 | `%APPDATA%\mp-ops-desktop\` |
-| 正文配图 | 软件目录下的 `ArticleImages\`，或作者在 Bot 设置中选择的目录 |
+| 账号、Bot 会话、任务、模板、设置、附件与微信会话 | `%APPDATA%\mp-ops-community\` |
+| 正文配图 | `%APPDATA%\mp-ops-community\ArticleImages\`，或作者在 Bot 设置中选择的目录 |
 
 备份时先退出应用，复制完整的数据目录和配图目录。重新安装通常会继续使用原数据，卸载程序默认保留用户数据。模型和自动登录凭据通过 Windows 加密保存，迁移到另一台电脑后可能需要重新填写。
 
@@ -226,6 +228,7 @@ npm run desktop
 ```
 
 ```powershell
+npm run test:boundary
 npm run test:desktop
 npm run desktop:pack
 npm run desktop:installer
@@ -252,8 +255,9 @@ docs/         截图、发布与安全说明
 ## 交流与建议
 
 使用问题或改进建议请提交 [Issues](https://github.com/tswawa/WeChatOAStudio/issues)。描述复现步骤、应用版本和 Windows 版本，附图前请遮住账号资料、二维码和凭据。
-交流学习请进
-<img width="526" height="658" alt="image" src="https://github.com/user-attachments/assets/a4f11fe6-97a9-46d1-ba9f-a7d49932573f" />
+交流学习可加入电子商务行业交流群，QQ群`1125134674`。这不是软件售后群，也不是使用软件的前提。
+
+<img width="263" height="329" alt="电子商务行业交流群二维码，QQ群1125134674" src="src/assets/community/qq-group.png" />
 
 
 ## 许可证

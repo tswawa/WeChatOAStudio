@@ -1,21 +1,22 @@
 // 桌面应用入口：本地 Vue 窗口、受限 IPC、账号 SQLite 与微信会话生命周期。
 const { app, BrowserWindow, dialog, ipcMain, net, protocol, shell, powerMonitor, session } = require('electron');
-const { join, dirname } = require('node:path');
+const { join, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
-require('./logging.cjs').installLogging(join(app.getPath('appData'), 'mp-ops-desktop', 'logs', 'main.log'));
+const brand = require('./brand.cjs');
+const userDataDirectory = app.commandLine.getSwitchValue('user-data-dir')
+  ? resolve(app.commandLine.getSwitchValue('user-data-dir')) : join(app.getPath('appData'), brand.userDataName);
+app.setName(brand.name);
+app.setAppUserModelId(brand.appId);
+app.setPath('userData', userDataDirectory);
+require('./logging.cjs').installLogging(join(userDataDirectory, 'logs', 'main.log'));
 const { createAccountStore } = require('./store/accounts.cjs');
 const { createAccountService } = require('./accounts.cjs');
 const { createCredentialStore } = require('./store/credentials.cjs');
 const { createMpService } = require('./mp/index.cjs');
 const { createOpsService } = require('./ops/index.cjs');
 const { createWorkspaceService } = require('./workspace.cjs');
-const brand = require('./brand.cjs');
 
-// Windows 下避免 GPU 合成出现网页已加载但窗口仍黑屏的显示异常。
-if (process.platform === 'win32') app.disableHardwareAcceleration();
-app.setName(brand.name);
-app.setAppUserModelId('local.mp-ops.desktop');
-app.setPath('userData', join(app.getPath('appData'), 'mp-ops-desktop'));
+// Chromium defaults to hardware acceleration; --disable-gpu remains available for driver diagnosis.
 protocol.registerSchemesAsPrivileged([
   { scheme: 'mp-ops', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
@@ -144,8 +145,8 @@ async function start() {
   app.once('before-quit', () => powerMonitor.removeListener('resume', wake));
   opsService = createOpsService({
     dbPath, settingsPath: join(dataDirectory, 'settings.json'),
-    imageDirectory: join(app.isPackaged ? dirname(app.getPath('exe')) : app.getAppPath(), 'ArticleImages'),
-    legacyImageDirectory: join(app.getPath('pictures'), 'WeChatOAStudio', 'ArticleImages'),
+    imageDirectory: join(dataDirectory, 'ArticleImages'),
+    legacyImageDirectory: join(app.getPath('pictures'), 'WeChatOAStudio-Community', 'ArticleImages'),
     getImageProxy: (url) => session.defaultSession.resolveProxy(url), mp: {
       ...mpService,
       async saveDraft(id, draft) {
@@ -186,7 +187,7 @@ async function start() {
       if (!accountStore.find(accountId)) throw new Error('请先登录公众号');
       const choice = await dialog.showOpenDialog(mainWindow, { title: '选择配图保存目录',
         defaultPath: opsService.getPrivateSettings().images.downloadDirectory
-          || join(app.isPackaged ? dirname(app.getPath('exe')) : app.getAppPath(), 'ArticleImages'),
+          || join(dataDirectory, 'ArticleImages'),
         properties: ['openDirectory', 'createDirectory'] });
       return { directory: choice.canceled ? null : choice.filePaths[0] };
     }
@@ -227,6 +228,12 @@ async function start() {
     send('desktop:status', { message: '账号恢复失败，请重新验证登录状态', kind: 'error' });
   });
   console.info(`${brand.name} 已启动`);
+  void app.getGPUInfo('basic').then(info => {
+    const features = app.getGPUFeatureStatus();
+    console.info('桌面图形加速状态', { hardwareEnabled: app.isHardwareAccelerationEnabled(),
+      compositing: features.gpu_compositing, rasterization: features.rasterization,
+      activeGpu: info.gpuDevice?.find(device => device.active)?.deviceString || null });
+  }).catch(() => console.warn('图形状态暂不可用'));
 }
 
 if (!app.requestSingleInstanceLock()) {

@@ -87,17 +87,35 @@ function query(endpoint, hostname, signal) {
   })
 }
 
+function abortable(promise, signal) {
+  if (signal.aborted) {
+    Promise.resolve(promise).catch(() => {})
+    return Promise.reject(signal.reason)
+  }
+  let abort
+  const stopped = new Promise((_, reject) => {
+    abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+  })
+  return Promise.race([promise, stopped]).finally(() => signal.removeEventListener('abort', abort))
+}
+
 function createPublicResolver({ queryDns = query } = {}) {
   const pending = new Map()
   return function resolve(hostname, signal) {
-    if (!pending.has(hostname)) {
-      const operation = (async () => {
-        const causes = []
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    const key = lower(hostname)
+    let entry = pending.get(key)
+    if (!entry) {
+      entry = { controller: new AbortController(), consumers: new Set(), settled: false }
+      pending.set(key, entry)
+      entry.operation = (async () => {
+        const causes = [], shared = entry.controller.signal
         for (const endpoint of ENDPOINTS) {
-          signal?.throwIfAborted()
-          try { return parsePublicAnswers(await queryDns(endpoint, hostname, signal), hostname) }
+          shared.throwIfAborted()
+          try { return parsePublicAnswers(await abortable(queryDns(endpoint, hostname, shared), shared), hostname) }
           catch (error) {
-            if (signal?.aborted) throw signal.reason
+            if (shared.aborted) throw shared.reason
             causes.push({ provider: endpoint.hostname, reason: error.code || error.message })
           }
         }
@@ -105,10 +123,33 @@ function createPublicResolver({ queryDns = query } = {}) {
         error.code = 'PUBLIC_DNS_UNAVAILABLE'
         error.causes = causes
         throw error
-      })().finally(() => pending.delete(hostname))
-      pending.set(hostname, operation)
+      })().finally(() => {
+        entry.settled = true
+        if (pending.get(key) === entry) pending.delete(key)
+      })
+      entry.operation.catch(() => {})
     }
-    return pending.get(hostname)
+    const consumer = {}
+    entry.consumers.add(consumer)
+    let abort
+    const release = () => {
+      signal?.removeEventListener('abort', abort)
+      entry.consumers.delete(consumer)
+      if (!entry.settled && !entry.consumers.size) {
+        if (pending.get(key) === entry) pending.delete(key)
+        entry.controller.abort(new Error('公网 DNS 查询已取消'))
+      }
+    }
+    if (!signal) {
+      entry.operation.then(release, release)
+      return entry.operation
+    }
+    return new Promise((resolve, reject) => {
+      abort = () => { release(); reject(signal.reason) }
+      signal.addEventListener('abort', abort, { once: true })
+      entry.operation.then(value => { release(); resolve(value) }, error => { release(); reject(error) })
+      if (signal.aborted) abort()
+    })
   }
 }
 

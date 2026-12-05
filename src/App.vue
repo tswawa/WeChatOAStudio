@@ -12,6 +12,7 @@ import ApiPublishDialog from './components/ApiPublishDialog.vue'
 import PhonePreviewDialog from './components/PhonePreviewDialog.vue'
 import ToastHost from './components/ToastHost.vue'
 import ConfirmHost from './components/ConfirmHost.vue'
+import CommunityNotice from './components/CommunityNotice.vue'
 
 const router = useRouter()
 
@@ -43,7 +44,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <router-view />
+  <div class="community-app">
+    <div class="community-route">
+      <router-view />
+    </div>
+    <CommunityNotice :demo="!isDesktop" />
+  </div>
   <template v-if="session.loggedIn">
     <PublishDialog v-if="!isDesktop" />
     <ApiPublishDialog v-else />
@@ -52,3 +58,19 @@ onBeforeUnmount(() => {
   <ConfirmHost />
   <ToastHost />
 </template>
+
+<style scoped>
+.community-app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+.community-route {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+</style>

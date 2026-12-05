@@ -46,10 +46,12 @@ export function setFocusDraft(draftId) {
 
 export function clearChat() {
   if (isDesktop) {
-    return executeAction('chat.session.new').then(() => {
-      chat.value.focusDraftId = null
+    const accountId = session.accountId
+    const state = chat.value
+    return executeAction('chat.session.new', {}, accountId).then(() => {
+      state.focusDraftId = null
     }).catch((error) => {
-      toast(error.message, 'warn')
+      if (session.accountId === accountId) toast(error.message, 'warn')
       console.error('新建会话失败：', error)
     })
   }
@@ -63,9 +65,10 @@ export function setBusy(value) {
 export async function sendMessage(input) {
   const payload = typeof input === 'string' ? { text: input } : input
   const state = chat.value
+  const accountId = session.accountId
   state.busy = true
   try {
-    await executeAction('chat.send', { ...payload, focusDraftId: state.focusDraftId })
+    await executeAction('chat.send', { ...payload, focusDraftId: state.focusDraftId }, accountId)
   } finally {
     state.busy = false
   }

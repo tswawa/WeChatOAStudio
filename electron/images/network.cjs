@@ -1,6 +1,8 @@
 // Validate every redirect and pin the approved DNS address through the actual TCP/TLS connection.
 const { lookup } = require('node:dns/promises')
 const { isIP } = require('node:net')
+const { Readable, Writable } = require('node:stream')
+const { pipeline } = require('node:stream/promises')
 const ipaddr = require('ipaddr.js')
 const { Agent, ProxyAgent, request } = require('undici')
 const { proxyMapping, createPublicResolver } = require('./public-dns.cjs')
@@ -63,11 +65,15 @@ function abortable(promise, signal) {
   return Promise.race([promise, stopped]).finally(() => signal.removeEventListener('abort', abort))
 }
 
-async function dispose(response, dispatcher) {
+function destroyBody(response) {
   if (response?.body) {
     response.body.once('error', () => {})
     response.body.destroy()
   }
+}
+
+async function dispose(response, dispatcher) {
+  destroyBody(response)
   let timer
   try {
     await Promise.race([Promise.resolve().then(() => dispatcher.destroy()).catch(() => {}),
@@ -75,9 +81,39 @@ async function dispose(response, dispatcher) {
   } finally { clearTimeout(timer) }
 }
 
+async function decodeResource(bytes, encoding, maxBytes, signal) {
+  const zlib = require('node:zlib')
+  // Content encodings are applied in order and must be undone in reverse order.
+  for (const part of encoding.split(',').map(item => item.trim().toLowerCase()).reverse()) {
+    signal.throwIfAborted()
+    if (part === 'identity') continue
+    const create = part === 'br' ? zlib.createBrotliDecompress : part === 'zstd' ? zlib.createZstdDecompress
+      : ['gzip', 'deflate'].includes(part) ? zlib.createUnzip : undefined
+    if (!create) throw new Error('网页资源使用了暂不支持的压缩编码')
+    const chunks = []
+    let total = 0
+    try {
+      await pipeline(Readable.from([bytes]), create(), new Writable({
+        write(chunk, _encoding, callback) {
+          total += chunk.length
+          if (total > maxBytes) return callback(new Error('图片或搜索结果超过允许大小'))
+          chunks.push(chunk)
+          callback()
+        },
+      }), { signal })
+    } catch (error) {
+      if (signal.aborted) throw signal.reason
+      if (/^[\u4e00-\u9fff]/.test(error.message)) throw error
+      throw new Error('网页资源压缩内容无法解码，未作为正文读取')
+    }
+    bytes = Buffer.concat(chunks, total)
+  }
+  return bytes
+}
+
 function createImageNetwork({ resolver = lookup, requester = request, getProxy = async () => '',
   publicResolver = createPublicResolver(), connectionFactory = pinnedDispatcher } = {}) {
-  async function fetchBytes(value, { maxBytes = 8 * 1024 * 1024, signal, accept = 'image/*', timeout = 25000 } = {}) {
+  async function fetchBytes(value, { maxBytes = 8 * 1024 * 1024, signal, accept = 'image/*', timeout = 25000, decodeContent = false } = {}) {
     let url = publicImageUrl(value)
     const deadline = new AbortController()
     // A referenced deadline also wakes Node while Electron is waiting on native proxy callbacks.
@@ -105,9 +141,13 @@ function createImageNetwork({ resolver = lookup, requester = request, getProxy =
           const connection = connectionFactory(url, address, proxy)
           let response
           try {
-            response = await abortable(requester(connection.url, { dispatcher: connection.dispatcher,
+            const pending = Promise.resolve(requester(connection.url, { dispatcher: connection.dispatcher,
               method: 'GET', signal: combined, maxRedirections: 0, headersTimeout: 15000, bodyTimeout: 15000,
-              headers: { Host: url.host, Accept: accept, 'User-Agent': 'WeChatOAStudio/0.3 (article image search)' } }), combined)
+              headers: { Host: url.host, Accept: accept, 'User-Agent': 'WeChatOAStudio/0.3 (article image search)' } })).then(value => {
+              if (combined.aborted) destroyBody(value)
+              return value
+            })
+            response = await abortable(pending, combined)
             if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
               if (redirects === 3) throw new Error('图片重定向次数过多')
               url = publicImageUrl(response.headers.location, url)
@@ -127,7 +167,12 @@ function createImageNetwork({ resolver = lookup, requester = request, getProxy =
             }
             combined.throwIfAborted()
             if (!total) throw new Error('图片来源返回了空内容')
-            return { bytes: Buffer.concat(chunks), type: String(response.headers['content-type'] || '').split(';')[0].toLowerCase(),
+            let bytes = Buffer.concat(chunks, total)
+            const encoding = String(response.headers['content-encoding'] || '').trim()
+            if (decodeContent && encoding) bytes = await decodeResource(bytes, encoding, maxBytes, combined)
+            combined.throwIfAborted()
+            if (!bytes.length) throw new Error('图片来源返回了空内容')
+            return { bytes, type: String(response.headers['content-type'] || '').split(';')[0].toLowerCase(),
               url: url.href }
           } catch (error) {
             if (combined.aborted) throw combined.reason

@@ -50,22 +50,31 @@ async function extractDocumentLocally(bytes, extension) {
   if (!text) throw new Error(extension === '.pdf' ? 'PDF 没有可提取文字；扫描件请改发图片' : '文件没有可读取的文字')
   return { text, characters: text.length, truncated: false, pages, extractedPages }
 }
-async function extractDocument(bytes, extension) {
+async function extractDocument(bytes, extension, { signal } = {}) {
+  signal?.throwIfAborted()
   const { fork } = require('node:child_process')
   const worker = fork(require.resolve('./document-worker.cjs'), [], {
     execPath: process.execPath, execArgv: ['--max-old-space-size=128'],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true,
     serialization: 'advanced', stdio: ['ignore','ignore','ignore','ipc'],
   })
-  let timer
+  let timer, abort
   try {
     return await new Promise((resolve, reject) => {
+      abort = () => reject(signal.reason)
+      signal?.addEventListener('abort', abort, { once: true })
+      if (signal?.aborted) return abort()
       timer = setTimeout(() => reject(new Error('附件解析超时，请精简文档后重试')), 30000)
       worker.once('message', result => result.error ? reject(new Error(result.error)) : resolve(result.value))
       worker.on('error', () => reject(new Error('附件解析失败或内容超出资源限制')))
       worker.once('exit', () => reject(new Error('附件解析已停止，未保存不完整内容')))
       worker.send({ bytes, extension })
     })
-  } finally { clearTimeout(timer); if (worker.connected) worker.disconnect(); worker.kill() }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+    if (worker.connected) worker.disconnect()
+    worker.kill()
+  }
 }
 module.exports = { extractDocument, extractDocumentLocally, inspectDocx }

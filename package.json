@@ -1,7 +1,7 @@
 {
-  "name": "wechatoastudio",
+  "name": "wechatoastudio-community",
   "private": true,
-  "version": "0.3.14",
+  "version": "0.3.15",
   "type": "module",
   "main": "electron/main.cjs",
   "description": "WeChat Official Account intelligent operations assistant",
@@ -10,6 +10,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "prebuild": "node scripts/check-community-boundary.cjs",
+    "test:boundary": "node scripts/check-community-boundary.cjs",
     "preview": "vite preview",
     "desktop": "npm run build && electron .",
     "desktop:pack": "npm run build && electron-builder --win --dir",
@@ -53,8 +55,8 @@
     "vite-plugin-singlefile": "^2.3.4"
   },
   "build": {
-    "appId": "local.mp-ops.desktop",
-    "productName": "WeChatOAStudio",
+    "appId": "local.mp-ops.community",
+    "productName": "WeChatOAStudio Community",
     "directories": {
       "output": "release"
     },
@@ -92,7 +94,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "deleteAppDataOnUninstall": false,
-      "artifactName": "WeChatOAStudio-Setup-${version}.${ext}"
+      "artifactName": "WeChatOAStudio-Community-Setup-${version}.${ext}"
     },
     "extraResources": [
       {

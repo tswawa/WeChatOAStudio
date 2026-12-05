@@ -1,6 +1,6 @@
 // Bot operations are scoped to current author instructions or explicit confirmation cards.
 const { createHash } = require('node:crypto')
-const { renderArticle, styleArticleHtml, applyTemplate, templateMarkdown, collectSources } = require('./content.cjs')
+const { renderArticle, applyTemplate, templateMarkdown, collectSources } = require('./content.cjs')
 const { createSessions } = require('../bot/sessions.cjs')
 const { createMemory } = require('../bot/memory.cjs')
 const { createBotAgent } = require('../bot/agent.cjs')
@@ -12,6 +12,7 @@ const { imageInputSupport } = require('../bot/capabilities.cjs')
 const { publicationVersion } = require('../mp/publications.cjs')
 const { createConversationPublication } = require('./conversation-publication.cjs')
 const { assessSearch } = require('./search-relevance.cjs')
+const { readStoredResult, findStoredSource } = require('../bot/tool-records.cjs')
 
 const WRITES = new Set([
   'task.save', 'task.delete', 'task.toggle', 'task.run', 'source.save', 'source.delete',
@@ -30,7 +31,7 @@ const TOOL_DEFINITIONS = [
       parameters: {
         type: 'object', properties: {
           kind: { type: 'string', enum: ['tasks', 'sources', 'runs', 'drafts', 'published', 'stats', 'materials', 'source_content',
-            'comments', 'messages', 'templates', 'web_search', 'image_search', 'image_sources', 'image_prepare', 'attachment_content', 'attachment_image', 'article_context', 'capabilities'] },
+            'comments', 'messages', 'templates', 'web_search', 'image_search', 'image_sources', 'image_prepare', 'attachment_content', 'attachment_image', 'article_context', 'capabilities', 'stored_result'] },
           draftId: { type: 'string', description: '选填；读取这一篇草稿的完整正文，用于改稿前查看' },
           templateId: { type: 'string', description: '选填；读取这一个文章模板的完整内容（格式、结构要求、范文）' },
           urls: { type: 'array', items: { type: 'string' }, description: '采集正文或读取原始配图的具体网页、README、图片直链' },
@@ -41,6 +42,11 @@ const TOOL_DEFINITIONS = [
             description: 'kind=image_prepare 时填写 image_sources、source_content 或 image_search 返回的真实图片编号' },
           attachmentId: { type: 'string', description: '作者消息中实际附带的附件编号；attachment_content 读取文档或查看图片，attachment_image 将作者图片审核为正文配图' },
           offset: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1 },
+          messageId: { type: 'string', description: 'kind=stored_result 时填写返回引用中的消息编号' },
+          requestId: { type: 'string', description: 'kind=stored_result 时填写返回引用中的工具调用编号' },
+          part: { type: 'string', enum: ['result', 'arguments'] },
+          pointer: { type: 'string', description: 'kind=stored_result 的 JSON Pointer；空字符串读取根节点' },
+          refresh: { type: 'boolean', description: 'kind=source_content 时强制重新采集，不复用本会话已保存的原文' },
           topic: IMAGE_TOOLS[1].function.parameters.properties.topic,
         }, required: ['kind'],
       },
@@ -69,8 +75,7 @@ async function articleHtml(payload, template = null, resolveImage) {
   delete payload.content
   delete payload.html
   if (body === undefined) return undefined
-  const html = /<\/?(?:p|h[1-6]|ul|ol|li|blockquote|br|strong|section|img)\b/i.test(body)
-    ? await styleArticleHtml(body, { resolveImage }) : await renderArticle(body, [], { resolveImage })
+  const html = await renderArticle(body, [], { resolveImage })
   return applyTemplate(html, template?.html)
 }
 
@@ -90,7 +95,7 @@ function allowsScheduledDraft(content) {
   return /(写|撰写|起草|生成|整理).{0,40}(文章|草稿|稿件|内容|资讯)|存.{0,10}草稿/.test(content)
 }
 
-function createChat({ store, settings, mp, notify, getAccount, act, images = null, web = null, attachments = null }) {
+function createChat({ store, settings, mp, notify, getAccount, act, images = null, web = null, attachments = null, complete }) {
   const sessions = createSessions(store)
   const memory = createMemory(store)
   // 模板按编号或名称查找（用户常直接说模板名）
@@ -130,6 +135,8 @@ function createChat({ store, settings, mp, notify, getAccount, act, images = nul
       ['draft.create', 'draft.update'].includes(message.card?.action) && typeof message.card.payload?.html === 'string') || null
   }
   async function read(accountId, input, signal, context = {}) {
+    signal?.throwIfAborted()
+    if (input.kind === 'stored_result') return readStoredResult(store, accountId, context.sessionId, input)
     if (input.kind === 'capabilities') return {
       webSearch: Boolean(web), imageSearch: Boolean(images),
       imageInput: imageInputSupport((context.settings || settings).private().model?.name),
@@ -234,16 +241,22 @@ function createChat({ store, settings, mp, notify, getAccount, act, images = nul
       }))
     }
     if (input.kind === 'source_content') {
-      if (!Array.isArray(input.urls) || !input.urls.length) {
+      if (!Array.isArray(input.urls) || !input.urls.length || input.urls.some(url => typeof url !== 'string')) {
         throw new Error('请提供实际来源网址')
       }
+      if (input.refresh !== undefined && typeof input.refresh !== 'boolean') throw new Error('refresh 必须是布尔值')
+      if (input.refresh !== true) {
+        const stored = findStoredSource(store, accountId, context.sessionId, input.urls)
+        if (stored) return stored
+      }
       const result = await collectSources(input.urls.map((url, index) => ({ id: `requested-${index}`, name: url, url })), signal, { network: web?.network })
+      signal?.throwIfAborted()
       if (images) for (const item of result.items) item.images = images.registerCandidates(accountId, item.images || [], item.url)
       return result
     }
     throw new Error('未知的读取操作')
   }
-  async function propose(accountId, input, sessionId, text = '') {
+  async function propose(accountId, input, sessionId, text = '', signal) {
     if (!WRITES.has(input.action)) throw new Error('不支持这个写操作')
     const payload = typeof input.payload === 'string' ? JSON.parse(input.payload) : input.payload
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('操作参数必须是对象')
@@ -314,6 +327,7 @@ function createChat({ store, settings, mp, notify, getAccount, act, images = nul
     }
     const title = String(input.title || LABELS[input.action])
     const detail = String(input.detail || '')
+    signal?.throwIfAborted()
     return say(accountId, {
       role: 'card', sessionId, card: {
         type: 'action', kind: 'action', action: input.action, payload, title, detail, state: 'open',
@@ -423,6 +437,8 @@ function createChat({ store, settings, mp, notify, getAccount, act, images = nul
       '用户只是问如何操作时，解释即可，不创建无关的确认卡。',
       '查看留言用read_workspace kind=comments，查看私信用kind=messages（最近30天的会话）。',
       '回复留言和私信需要用户在应用的「留言」「私信」页面操作；可以帮他拟好回复内容。',
+      '工具结果预览不等于完整原文；可用 read_workspace kind=stored_result，按返回引用的 messageId、requestId、part、pointer 和 offset/length 读取同一会话的完整资料。字段不存在时按 recovery.availablePointers 选择真实字段，不猜测路径。',
+      'source_content 默认复用本会话已经保存的完整原文；作者要求重新采集或更新时传 refresh=true。旧记录只有截断预览时不能声称恢复了缺失原文。',
       '工具返回 error 时按实际原因和作者规则决定如何调整或重试，不编造完成状态。',
       '回复用户时不要提工具名、参数名或内部字段（如 propose_action、read_workspace、payload、markdown）。',
       ...(scheduled ? [
@@ -447,7 +463,7 @@ function createChat({ store, settings, mp, notify, getAccount, act, images = nul
 
   const conversationPublication = createConversationPublication({ store, localArticle, findDraft, propose, confirm })
   const agent = createBotAgent({
-    store, sessions, memory, settings, notify, say, attachments,
+    store, sessions, memory, settings, notify, say, attachments, complete,
     tools: TOOL_DEFINITIONS, prompt: systemText, authorize: conversationPublication.authorize,
     async operate(accountId, name, input, context) {
       const { scheduled, text, signal, created, sessionId } = context
@@ -459,8 +475,9 @@ function createChat({ store, settings, mp, notify, getAccount, act, images = nul
         return result
       }
       if (name !== 'propose_action') throw new Error('未知工具')
-      const proposal = await propose(accountId, input, sessionId, text)
+      const proposal = await propose(accountId, input, sessionId, text, signal)
       created.push(proposal)
+      signal.throwIfAborted()
       if (!scheduled) {
         const executed = await conversationPublication.execute(accountId, proposal, context)
         if (executed) return executed

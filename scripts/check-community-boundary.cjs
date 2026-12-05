@@ -1,0 +1,18 @@
+// Community builds fail closed if private runtime modules, dependencies, or external workspace paths are introduced.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{createHash}=require('node:crypto')
+const root=path.resolve(__dirname,'..'),manifest=JSON.parse(fs.readFileSync(path.join(__dirname,'community-boundary.json'))),packageJson=JSON.parse(fs.readFileSync(path.join(root,'package.json'))),lock=JSON.parse(fs.readFileSync(path.join(root,'package-lock.json'))),allowed=new Set(manifest.allowedSourceFiles),hash=bytes=>createHash('sha256').update(bytes).digest('hex')
+const problems=[],files=[],add=(file,message)=>problems.push({file,message})
+function scan(relative){for(const entry of fs.readdirSync(path.join(root,relative),{withFileTypes:true})){const file=(relative+'/'+entry.name).replaceAll('\\','/');if(entry.isSymbolicLink()){add(file,'Links outside the community source are not allowed');continue}if(entry.isDirectory())scan(file);else files.push(file)}}
+for(const directory of ['electron','src'])scan(directory)
+for(const file of files){if(!allowed.has(file))add(file,'Unlisted source file');if(/(?:^|\/)(?:agy[^/]*|collaboration[^/]*|local-writing|local-draft-publication|local-publication-links|wechat-draft-access|topic-library-tool|web-capture|web-page-dom|capture-tools|generation-config|vision-config)\.(?:cjs|js|vue)$/i.test(file))add(file,'Private edition module')
+ if(!/\.(?:cjs|m?js|vue|json|md)$/.test(file))continue
+ const text=fs.readFileSync(path.join(root,file),'utf8')
+ if(/(?:[A-Z]:[\\/].*(?:prototype|AppData[\\/].*mp-ops-desktop)|\.\.[\\/]prototype|WeChatOAStudio-GitHub-0\.3\.14|localdraft_[0-9a-f-]{20,})/i.test(text))add(file,'Private workspace or author record reference')
+ if(!file.endsWith('.test.cjs')&&/\b(?:agyModel|agyReasoningEffort|agyToolPermissions|coordinatorModel|delegate_writing|topic_library|article_group|image_generate|web_capture|wechat_editor)\b/.test(text))add(file,'Private runtime contract')
+ if(/sk-(?:proj-)?[A-Za-z0-9_-]{24,}/.test(text))add(file,'Potential embedded credential')
+}
+for(const [file,expected] of Object.entries(manifest.originalTestHashes))if(!fs.existsSync(path.join(root,file))||hash(fs.readFileSync(path.join(root,file)))!==expected)add(file,'Original baseline test was modified')
+try{assert.deepEqual(packageJson.dependencies,manifest.dependencies);assert.deepEqual(packageJson.devDependencies,manifest.devDependencies);assert.equal(packageJson.name,'wechatoastudio-community');assert.equal(packageJson.build.appId,'local.mp-ops.community');assert.equal(lock.name,packageJson.name);assert.equal(lock.version,packageJson.version);assert.deepEqual(lock.packages[''].dependencies,packageJson.dependencies);assert.deepEqual(lock.packages[''].devDependencies,packageJson.devDependencies)}catch(error){add('package.json',error.message)}
+const brand=require('../electron/brand.cjs');if(brand.userDataName!=='mp-ops-community'||brand.appId!=='local.mp-ops.community')add('electron/brand.cjs','Community storage and instance identity must stay isolated')
+const main=fs.readFileSync(path.join(root,'electron/main.cjs'),'utf8');if(main.includes('mp-ops-desktop')||main.includes('app.disableHardwareAcceleration()'))add('electron/main.cjs','Private default data directory or global GPU disable')
+if(problems.length){console.error(JSON.stringify({ok:false,problems},null,2));process.exitCode=1}else console.log(JSON.stringify({ok:true,edition:manifest.edition,baselineCommit:manifest.baselineCommit,sourceFiles:files.length,originalTestsUnchanged:Object.keys(manifest.originalTestHashes).length,dependencyAllowlist:true,privateRuntimeExcluded:true,dataDirectory:brand.userDataName}))

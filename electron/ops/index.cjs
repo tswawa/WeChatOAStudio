@@ -1,5 +1,6 @@
 // 汇总运营工作区操作，为桌面界面提供真实业务入口。
 const { createOpsStore } = require('./store.cjs')
+const { messageResultView } = require('./message-view.cjs')
 const { createSettingsStore } = require('./settings.cjs')
 const { normalizeTask, normalizeSource, normalizeShortcut, normalizeTemplate } = require('./tasks.cjs')
 const { createRunner } = require('./runner.cjs')
@@ -37,16 +38,22 @@ function createOpsService({ dbPath, settingsPath, mp, notify, getAccount, imageD
     if (!record) throw new Error('记录不存在或不属于当前公众号')
     return record
   }
-  function snapshot(accountId) {
+  function snapshot(accountId, options = {}) {
     if (!getAccount(accountId)) throw new Error('公众号不存在')
     initializeShortcuts(store, accountId)
     initializeBotPreset(store, accountId, settings.private().bot)
+    const bot = chat.snapshot(accountId)
+    const previous = options.chatView
+    const delta = previous?.accountId === accountId && previous.sessionId === bot.session.id
+      && previous.known && typeof previous.known === 'object' && !Array.isArray(previous.known)
+      ? store.sessionMessageViewState(accountId, bot.session.id, previous.known) : null
     return {
       tasks: store.list('tasks', accountId),
       runs: store.list('runs', accountId).reverse(),
       sources: store.list('sources', accountId),
-      messages: chat.messages(accountId),
-      bot: chat.snapshot(accountId),
+      messages: delta ? delta.messages : store.sessionMessageViews(accountId, bot.session.id),
+      ...(delta ? { chatMessageViewDelta: { accountId, sessionId: delta.sessionId, order: delta.order } } : {}),
+      bot,
       shortcuts: store.list('shortcuts', accountId),
       templates: store.list('templates', accountId),
       settings: settings.get(),
@@ -145,11 +152,11 @@ function createOpsService({ dbPath, settingsPath, mp, notify, getAccount, imageD
     }
     if (action === 'template.image.prepare') return require('./template-images.cjs').prepareTemplateImage(payload)
     if (action === 'chat.attachment.prepare') return attachments.prepare(accountId, payload)
-    if (action === 'workspace.get') return snapshot(accountId)
-    if (action === 'chat.send') return chat.send(accountId, payload)
-    if (action === 'chat.confirm') return chat.confirm(accountId, payload.messageId, payload.payload)
-    if (action === 'chat.cancel') return chat.cancel(accountId, payload.messageId)
-    if (action === 'chat.image.remove') return chat.removeImage(accountId, payload.messageId, payload.imageId)
+    if (action === 'workspace.get') return snapshot(accountId, payload)
+    if (action === 'chat.send') return messageResultView(await chat.send(accountId, payload))
+    if (action === 'chat.confirm') return messageResultView(await chat.confirm(accountId, payload.messageId, payload.payload))
+    if (action === 'chat.cancel') return messageResultView(chat.cancel(accountId, payload.messageId))
+    if (action === 'chat.image.remove') return messageResultView(chat.removeImage(accountId, payload.messageId, payload.imageId))
     if (action === 'images.list') return images.list(accountId)
     if (action === 'chat.clear') return chat.clear(accountId)
     if (action === 'chat.stop') return chat.stop(accountId)

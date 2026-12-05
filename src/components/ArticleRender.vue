@@ -3,7 +3,7 @@
 import { computed } from 'vue'
 import { currentAccount } from '../store/session.js'
 import { fmtDateTime } from '../utils/time.js'
-import { cleanArticleHtml } from '../services/articleHtml.js'
+import { previewArticleHtml } from '../services/articleHtml.js'
 
 const props = defineProps({
   draft: { type: Object, required: true },
@@ -28,13 +28,14 @@ const meta = computed(() => `${props.draft.author || currentAccount.value.name} 
       <img
         v-for="(image, index) in draft.images"
         :key="`${image.id}-${index}`"
+        referrerpolicy="no-referrer"
         :src="image.url"
         :alt="`第 ${index + 1} 张`"
       >
     </div>
     <div
       class="wx-content"
-      v-html="cleanArticleHtml(draft.html) || '<p style=&quot;color:#bbb&quot;>正文为空</p>'"
+      v-html="previewArticleHtml(draft.html) || '<p style=&quot;color:#bbb&quot;>正文为空</p>'"
     />
   </article>
 </template>

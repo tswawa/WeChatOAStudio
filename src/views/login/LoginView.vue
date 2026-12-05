@@ -8,7 +8,6 @@ import DesktopLoginPanel from './DesktopLoginPanel.vue'
 import { loginAs, session } from '../../store/session.js'
 import { isDesktop } from '../../services/desktop.js'
 import AppBrand from '../../components/AppBrand.vue'
-import { APP_NAME } from '../../config/brand.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -72,9 +71,6 @@ function onSuccess(accountId) {
         </router-link>
       </section>
     </main>
-    <footer class="login-foot faint">
-      {{ isDesktop ? APP_NAME + ' · 登录状态保存在本机' : '交互原型 · 演示数据，不连接真实公众平台' }}
-    </footer>
   </div>
 </template>
 
@@ -142,11 +138,5 @@ function onSuccess(accountId) {
 
 .back {
   font-size: 13px;
-}
-
-.login-foot {
-  padding: 16px;
-  text-align: center;
-  font-size: 12px;
 }
 </style>

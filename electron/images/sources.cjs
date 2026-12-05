@@ -164,7 +164,7 @@ function structuredImages(value, sourcePage, limit = Infinity) {
 
 async function readImageSource(network, value, { signal, limit = Infinity } = {}) {
   const sourcePage = publicImageUrl(value).href
-  const fetched = await network.fetchBytes(repositoryFileUrl(sourcePage), { signal,
+  const fetched = await network.fetchBytes(repositoryFileUrl(sourcePage), { signal, decodeContent: true,
     accept: 'text/html,application/json,text/markdown,text/plain,image/png,image/jpeg,image/webp', maxBytes: 8 * 1024 * 1024 })
   signal?.throwIfAborted()
   const finalUrl = fetched.url || repositoryFileUrl(sourcePage)
@@ -178,6 +178,8 @@ async function readImageSource(network, value, { signal, limit = Infinity } = {}
     } catch (error) { if (declaredImage) throw error }
   }
   if (fetched.bytes.length > 3 * 1024 * 1024) throw new Error('来源页面过大，请提供具体文章或图片链接')
+  if (/application\/pdf/i.test(fetched.type || '') || fetched.bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))
+    || fetched.bytes.includes(0)) throw new Error('来源返回二进制文档，未将原始数据作为网页读取')
   const content = fetched.bytes.toString('utf8')
   if (/json/i.test(fetched.type || '') || /^\s*[\[{]/.test(content)) {
     try { return { ...structuredImages(JSON.parse(content), finalUrl, limit), finalUrl } }

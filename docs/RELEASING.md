@@ -17,8 +17,8 @@
 
 ```powershell
 git push origin main
-gh release create v0.3.14 --draft --target main --title "v0.3.14" --notes-file RELEASE_NOTES.md
-gh release upload v0.3.14 .\release-assets\WeChatOAStudio-Setup-0.3.14.exe .\release-assets\WeChatOAStudio-0.3.14-win-x64.zip .\release-assets\WeChatOAStudio-0.3.14-source.zip .\release-assets\SHA256SUMS.txt
+gh release create v0.3.15 --draft --target main --title "v0.3.15 社区维护版" --notes-file RELEASE_NOTES.md
+gh release upload v0.3.15 .\release-assets\community-0.3.15\WeChatOAStudio-Community-Setup-0.3.15.exe .\release-assets\community-0.3.15\WeChatOAStudio-Community-0.3.15-win-x64.zip .\release-assets\community-0.3.15\WeChatOAStudio-Community-0.3.15-source.zip .\release-assets\community-0.3.15\SHA256SUMS.txt
 ```
 
 上传后下载 Release 文件，对照本机校验值检查，再发布草稿。

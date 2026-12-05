@@ -141,7 +141,7 @@ Electron 随包提供 Node.js、Chromium 及其组件；完整通知文件随 Wi
 | concat-map | 0.0.1 | MIT | 构建 / 开发 | [1](third-party-licenses/concat-map-0.0.1/LICENSE) |
 | core-util-is | 1.0.3 | MIT | 运行依赖 | [1](third-party-licenses/core-util-is-1.0.3/LICENSE) |
 | cross-dirname | 0.1.0 | MIT | 构建 / 开发 | 参见上游分发包 |
-| cross-spawn | 7.0.6 | MIT | 构建 / 开发 | [1](third-party-licenses/cross-spawn-7.0.6/LICENSE) |
+| cross-spawn | 7.1.2 | MIT | 构建 / 开发 | [1](third-party-licenses/cross-spawn-7.1.2/LICENSE) |
 | css-select | 5.2.2 | BSD-2-Clause | 运行依赖 | [1](third-party-licenses/css-select-5.2.2/LICENSE) |
 | css-select | 7.0.0 | BSD-2-Clause | 运行依赖 | [1](third-party-licenses/css-select-7.0.0/LICENSE) |
 | css-what | 6.2.2 | BSD-2-Clause | 运行依赖 | [1](third-party-licenses/css-what-6.2.2/LICENSE) |
@@ -170,7 +170,7 @@ Electron 随包提供 Node.js、Chromium 及其组件；完整通知文件随 Wi
 | domelementtype | 3.0.0 | BSD-2-Clause | 运行依赖 | [1](third-party-licenses/domelementtype-3.0.0/LICENSE) |
 | domhandler | 5.0.3 | BSD-2-Clause | 运行依赖 | [1](third-party-licenses/domhandler-5.0.3/LICENSE) |
 | domhandler | 6.0.1 | BSD-2-Clause | 运行依赖 | [1](third-party-licenses/domhandler-6.0.1/LICENSE) |
-| dompurify | 3.4.17 | (MPL-2.0 OR Apache-2.0) | 运行依赖 | [1](third-party-licenses/dompurify-3.4.17/LICENSE) [2](third-party-licenses/dompurify-3.4.17/LICENSE-MPL) |
+| dompurify | 3.5.1 | (MPL-2.0 OR Apache-2.0) | 运行依赖 | [1](third-party-licenses/dompurify-3.5.1/LICENSE) [2](third-party-licenses/dompurify-3.5.1/LICENSE-MPL) |
 | domutils | 3.2.2 | BSD-2-Clause | 运行依赖 | [1](third-party-licenses/domutils-3.2.2/LICENSE) |
 | domutils | 4.0.2 | BSD-2-Clause | 运行依赖 | [1](third-party-licenses/domutils-4.0.2/LICENSE) |
 | dotenv | 16.6.1 | BSD-2-Clause | 构建 / 开发 | [1](third-party-licenses/dotenv-16.6.1/LICENSE) |
@@ -209,8 +209,8 @@ Electron 随包提供 Node.js、Chromium 及其组件；完整通知文件随 Wi
 | fast-deep-equal | 3.1.3 | MIT | 构建 / 开发 | [1](third-party-licenses/fast-deep-equal-3.1.3/LICENSE) |
 | fast-sha256 | 1.3.0 | Unlicense | 运行依赖 | [1](third-party-licenses/fast-sha256-1.3.0/LICENSE) |
 | fast-uri | 3.1.9 | BSD-3-Clause | 构建 / 开发 | [1](third-party-licenses/fast-uri-3.1.9/LICENSE) |
-| fast-xml-builder | 1.3.1 | MIT | 运行依赖 | [1](third-party-licenses/fast-xml-builder-1.3.1/LICENSE) |
-| fast-xml-parser | 5.11.2 | MIT | 运行依赖 | [1](third-party-licenses/fast-xml-parser-5.11.2/LICENSE) |
+| fast-xml-builder | 1.3.2 | MIT | 运行依赖 | [1](third-party-licenses/fast-xml-builder-1.3.2/LICENSE) |
+| fast-xml-parser | 5.12.1 | MIT | 运行依赖 | [1](third-party-licenses/fast-xml-parser-5.12.1/LICENSE) |
 | fdir | 6.5.0 | MIT | 构建 / 开发 | [1](third-party-licenses/fdir-6.5.0/LICENSE) |
 | fetch-blob | 3.2.0 | MIT | 运行依赖 | [1](third-party-licenses/fetch-blob-3.2.0/LICENSE) |
 | filelist | 1.0.6 | Apache-2.0 | 构建 / 开发 | 参见上游分发包 |
@@ -261,7 +261,7 @@ Electron 随包提供 Node.js、Chromium 及其组件；完整通知文件随 Wi
 | ipaddr.js | 2.5.0 | MIT | 运行依赖 | [1](third-party-licenses/ipaddr.js-2.5.0/LICENSE) |
 | is-fullwidth-code-point | 3.0.0 | MIT | 运行依赖 | [1](third-party-licenses/is-fullwidth-code-point-3.0.0/license) |
 | is-plain-object | 5.1.0 | MIT | 运行依赖 | [1](third-party-licenses/is-plain-object-5.1.0/LICENSE) |
-| is-unsafe | 2.0.2 | MIT | 运行依赖 | [1](third-party-licenses/is-unsafe-2.0.2/LICENSE) |
+| is-unsafe | 2.0.3 | MIT | 运行依赖 | [1](third-party-licenses/is-unsafe-2.0.3/LICENSE) |
 | isarray | 1.0.0 | MIT | 运行依赖 | 参见上游分发包 |
 | isbinaryfile | 4.0.10 | MIT | 构建 / 开发 | [1](third-party-licenses/isbinaryfile-4.0.10/LICENSE.txt) |
 | isbinaryfile | 5.0.7 | MIT | 构建 / 开发 | [1](third-party-licenses/isbinaryfile-5.0.7/LICENSE.txt) |
@@ -461,8 +461,8 @@ Electron 随包提供 Node.js、Chromium 及其组件；完整通知文件随 Wi
 | wrap-ansi | 7.0.0 | MIT | 构建 / 开发 | [1](third-party-licenses/wrap-ansi-7.0.0/license) |
 | wrap-ansi | 6.2.0 | MIT | 运行依赖 | [1](third-party-licenses/wrap-ansi-6.2.0/license) |
 | wrappy | 1.0.2 | ISC | 构建 / 开发 | [1](third-party-licenses/wrappy-1.0.2/LICENSE) |
-| ws | 8.22.1 | MIT | 运行依赖 | [1](third-party-licenses/ws-8.22.1/LICENSE) |
-| xml-naming | 0.3.0 | MIT | 运行依赖 | [1](third-party-licenses/xml-naming-0.3.0/LICENSE) |
+| ws | 8.23.1 | MIT | 运行依赖 | [1](third-party-licenses/ws-8.23.1/LICENSE) |
+| xml-naming | 0.3.1 | MIT | 运行依赖 | [1](third-party-licenses/xml-naming-0.3.1/LICENSE) |
 | xmlbuilder | 10.1.1 | MIT | 运行依赖 | [1](third-party-licenses/xmlbuilder-10.1.1/LICENSE) |
 | xmlbuilder | 15.1.1 | MIT | 构建 / 开发 | [1](third-party-licenses/xmlbuilder-15.1.1/LICENSE) |
 | y18n | 5.0.8 | ISC | 构建 / 开发 | [1](third-party-licenses/y18n-5.0.8/LICENSE) |

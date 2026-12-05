@@ -9,6 +9,9 @@ import { isDesktop } from '../services/desktop.js'
 import { invokeAction, subscribeWorkspace } from '../services/workspace.js'
 import { emptyWorkspace } from './emptyWorkspace.js'
 import { settings } from './settings.js'
+import { createWorkspaceRefresh } from './workspaceRefresh.js'
+import { chatViewRequest, mergeChatMessageViews } from '../assistant/messageViews.js'
+import { acknowledgeComposerMessages, composerDraftKey } from '../assistant/composerDrafts.js'
 
 export const db = reactive({
   data: isDesktop ? {} : { a1: aiObserverData(), a2: demoTechData() },
@@ -19,7 +22,42 @@ export const db = reactive({
 const empty = emptyWorkspace()
 export const ws = computed(() => db.data[session.accountId] || empty)
 export const workspaceState = reactive({ loading: false, error: '', revision: 0 })
-const loadingAccounts = new Map()
+const refreshes = createWorkspaceRefresh({
+  async read(accountId) {
+    const previous = db.data[accountId] || emptyWorkspace()
+    let snapshot = await invokeAction('workspace.get', chatViewRequest(accountId, previous), accountId)
+    try {
+      snapshot.chatMessages = mergeChatMessageViews(accountId, previous, snapshot)
+    } catch (error) {
+      if (error.code !== 'CHAT_VIEW_RESET') throw error
+      snapshot = await invokeAction('workspace.get', {}, accountId)
+      snapshot.chatMessages = mergeChatMessageViews(accountId, previous, snapshot)
+    }
+    return snapshot
+  },
+  apply(accountId, snapshot) {
+    const { tasks = [], runs = [], chatMessageViewDelta, ...data } = snapshot
+    if (!Array.isArray(tasks) || !Array.isArray(runs)) throw new Error('Invalid workspace snapshot')
+    if (!db.data[accountId]) db.data[accountId] = emptyWorkspace()
+    Object.assign(db.data[accountId], data, { loaded: true })
+    if (data.settings && session.accountId === accountId) {
+      Object.assign(settings.model, data.settings.model, { apiKey: '' })
+      Object.assign(settings.bot, data.settings.bot)
+      Object.assign(settings.images, data.settings.images)
+      Object.assign(settings.search, data.settings.search)
+    }
+    db.tasks = [...db.tasks.filter((item) => item.accountId !== accountId), ...tasks]
+    db.runs = [...db.runs.filter((item) => item.accountId !== accountId), ...runs]
+    acknowledgeComposerMessages(composerDraftKey(accountId, data.bot?.session?.id), data.chatMessages)
+    if (session.accountId === accountId) workspaceState.error = ''
+    workspaceState.revision += 1
+  },
+  failed(accountId, error) {
+    if (session.accountId === accountId) workspaceState.error = error.message
+    console.error('读取工作区失败：', error)
+  },
+  changed() { workspaceState.loading = refreshes.loading(session.accountId) },
+})
 
 const PAGE_SECTIONS = {
   home: ['drafts', 'published', 'comments', 'data', 'income'],
@@ -52,33 +90,10 @@ export function sectionSyncing(section) {
   return (PAGE_SECTIONS[section] || []).some((key) => busy.includes(key))
 }
 
-export async function loadWorkspace(accountId = session.accountId) {
-  if (!isDesktop || !accountId) return
-  if (loadingAccounts.has(accountId)) return loadingAccounts.get(accountId)
+export function loadWorkspace(accountId = session.accountId) {
+  if (!isDesktop || !accountId || !accounts.some(account => account.id === accountId)) return Promise.resolve()
   if (!db.data[accountId]) db.data[accountId] = emptyWorkspace()
-  workspaceState.loading = true
-  const request = invokeAction('workspace.get', {}, accountId).then((snapshot) => {
-    const { tasks = [], runs = [], ...data } = snapshot
-    Object.assign(db.data[accountId], data, { loaded: true })
-    if (data.settings) {
-      Object.assign(settings.model, data.settings.model, { apiKey: '' })
-      Object.assign(settings.bot, data.settings.bot)
-      Object.assign(settings.images, data.settings.images)
-      Object.assign(settings.search, data.settings.search)
-    }
-    db.tasks = [...db.tasks.filter((item) => item.accountId !== accountId), ...tasks]
-    db.runs = [...db.runs.filter((item) => item.accountId !== accountId), ...runs]
-    if (session.accountId === accountId) workspaceState.error = ''
-    workspaceState.revision += 1
-  }).catch((error) => {
-    if (session.accountId === accountId) workspaceState.error = error.message
-    console.error('读取工作区失败：', error)
-  }).finally(() => {
-    loadingAccounts.delete(accountId)
-    workspaceState.loading = loadingAccounts.size > 0
-  })
-  loadingAccounts.set(accountId, request)
-  return request
+  return refreshes.load(accountId)
 }
 
 export async function refreshWorkspace(section = 'home', { force = true, accountId = session.accountId } = {}) {
@@ -89,21 +104,32 @@ export async function refreshWorkspace(section = 'home', { force = true, account
 }
 
 export async function executeAction(action, payload = {}, accountId = session.accountId) {
-  const result = await invokeAction(action, payload, accountId)
-  if (loadingAccounts.has(accountId)) await loadingAccounts.get(accountId)
-  await loadWorkspace(accountId)
-  return result
+  try {
+    return await invokeAction(action, payload, accountId)
+  } finally {
+    // A failed action may already have persisted a user message or an uncertain receipt.
+    await refreshes.pending(accountId)
+    await loadWorkspace(accountId)
+  }
 }
 
 if (isDesktop) {
-  watch(() => session.accountId, (id) => loadWorkspace(id), { immediate: true })
-  const refreshTimers = new Map()
+  watch(() => session.accountId, (id, previous) => {
+    refreshes.invalidate(previous)
+    refreshes.invalidate(id)
+    workspaceState.error = ''
+    void loadWorkspace(id)
+  }, { immediate: true, flush: 'sync' })
+  watch(() => accounts.map(account => account.id), ids => {
+    for (const id of Object.keys(db.data)) if (!ids.includes(id)) {
+      refreshes.invalidate(id)
+      delete db.data[id]
+      db.tasks = db.tasks.filter(item => item.accountId !== id)
+      db.runs = db.runs.filter(item => item.accountId !== id)
+    }
+  })
   subscribeWorkspace(({ accountId }) => {
-    clearTimeout(refreshTimers.get(accountId))
-    refreshTimers.set(accountId, setTimeout(() => {
-      refreshTimers.delete(accountId)
-      loadWorkspace(accountId)
-    }, 80))
+    if (accounts.some(account => account.id === accountId)) refreshes.schedule(accountId)
   })
 }
 

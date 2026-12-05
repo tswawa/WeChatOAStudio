@@ -1,7 +1,7 @@
 // 抓取公开 RSS 和网页正文，保留来源元数据，并把 Markdown 排版为公众号内联样式 HTML。
 const { isIP } = require('node:net')
 const { createImageNetwork } = require('../images/network.cjs')
-const { imageMarkup, htmlImagePlaceholders, restoreHtmlImages } = require('../images/article.cjs')
+const { htmlImagePlaceholders, restoreHtmlImages } = require('../images/article.cjs')
 const { MAX_TEMPLATE_HTML, templateImageSource } = require('./template-images.cjs')
 const { pageImages, pageResources, markdownImages, structuredImages, repositoryFileUrl } = require('../images/sources.cjs')
 
@@ -44,8 +44,16 @@ function allowedAddresses(hostname, addresses) {
 }
 
 async function fetchText(address, signal, network = createImageNetwork()) {
-  const fetched = await network.fetchBytes(publicUrl(address), { signal, timeout: 30000,
-    accept: 'text/html,application/json,application/xml,text/plain,text/markdown', maxBytes: 3_000_000 })
+  signal?.throwIfAborted()
+  const fetched = await network.fetchBytes(publicUrl(address), { signal, timeout: 30000, decodeContent: true,
+    accept: 'text/html,application/json,application/xml,text/plain,text/markdown,application/pdf', maxBytes: 3_000_000 })
+  signal?.throwIfAborted()
+  if (/application\/pdf/i.test(fetched.type || '') || fetched.bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+    const document = await require('../bot/documents.cjs').extractDocument(fetched.bytes, '.pdf', { signal })
+    signal?.throwIfAborted()
+    return { url: fetched.url || address, text: document.text, type: 'application/pdf', document }
+  }
+  if (fetched.bytes.includes(0)) throw new Error('来源返回二进制文件，未将原始数据作为文章正文')
   return { url: fetched.url || address, text: fetched.bytes.toString('utf8'), type: fetched.type || '' }
 }
 
@@ -65,6 +73,9 @@ async function collectSource(source, signal, options = {}) {
   const address = publicUrl(source.url)
   const fetched = await fetchText(new URL(address).hostname === 'github.com' ? repositoryFileUrl(address) : address, signal, options.network)
   const fetchedAt = Date.now()
+  if (fetched.document) return [{ title: new URL(fetched.url).pathname.split('/').at(-1) || 'PDF',
+    content: fetched.document.text, url: source.url, fetchedAt, sourceId: source.id, format: 'pdf',
+    pages: fetched.document.pages, extractedPages: fetched.document.extractedPages, images: [] }]
   if (/(?:markdown|text\/plain)/i.test(fetched.type) || /\.(?:md|markdown)(?:[?#]|$)/i.test(fetched.url)) {
     const { default: MarkdownIt } = await import('markdown-it')
     const tokens = new MarkdownIt().parse(fetched.text, {})
@@ -76,9 +87,9 @@ async function collectSource(source, signal, options = {}) {
   if (/xml|rss|atom|feed\+json/i.test(fetched.type) || /^\s*(<\?xml|<rss|<feed)/i.test(fetched.text)
     || (/json/i.test(fetched.type) && fetched.text.includes('jsonfeed.org/version'))) {
     const { extractFromXml, extractFromJson } = await import('@extractus/feed-extractor')
-    const options = { descriptionMaxLen: 0, baseUrl: fetched.url }
+    const feedOptions = { descriptionMaxLen: 0, baseUrl: fetched.url }
     const feed = fetched.text.trim().startsWith('{')
-      ? extractFromJson(fetched.text, options) : extractFromXml(fetched.text, options)
+      ? extractFromJson(fetched.text, feedOptions) : extractFromXml(fetched.text, feedOptions)
     const items = []
     for (const entry of (feed.entries || [])) {
       if (!entry.link || !entry.title) continue
@@ -90,7 +101,7 @@ async function collectSource(source, signal, options = {}) {
       if (content.length < 300) {
         try {
           const page = await fetchText(url, signal, options.network)
-          const parsed = await articleFromHtml(page.text, page.url)
+          const parsed = page.document ? { content: page.text, images: [] } : await articleFromHtml(page.text, page.url)
           content = parsed.content
           if (parsed.images.length) images = parsed.images
         } catch (error) {
@@ -117,8 +128,11 @@ async function collectSources(sources, signal, options = {}) {
   const items = []
   const failures = []
   for (const source of sources) {
+    signal?.throwIfAborted()
     try {
-      items.push(...await collectSource(source, signal, options))
+      const collected = await collectSource(source, signal, options)
+      signal?.throwIfAborted()
+      items.push(...collected)
     } catch (error) {
       if (signal?.aborted) throw signal.reason
       console.warn('资讯来源采集失败', source.id, error.name)
@@ -141,14 +155,9 @@ const ARTICLE_CSS = [
 
 async function renderArticle(markdown, _sources = [], { resolveImage } = {}) {
   const { default: MarkdownIt } = await import('markdown-it')
-  const { default: juice } = await import('juice')
-  const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
+  const md = new MarkdownIt({ html: true, linkify: true, breaks: true })
   if (!resolveImage) md.disable('image')
-  else md.renderer.rules.image = (tokens, index) => {
-    const token = tokens[index]
-    return imageMarkup(resolveImage(token.attrGet('src')), token.content)
-  }
-  return juice.inlineContent(`<section>${md.render(markdown)}</section>`, ARTICLE_CSS)
+  return styleArticleHtml(md.render(markdown), { resolveImage })
 }
 
 // 模型把正文写成 HTML 时：只保留排版标签，再套用和 Markdown 正文相同的样式
@@ -157,9 +166,13 @@ async function styleArticleHtml(html, { resolveImage } = {}) {
   const { default: juice } = await import('juice')
   const prepared = resolveImage ? htmlImagePlaceholders(html, resolveImage) : { html, replacements: new Map() }
   const clean = sanitizeHtml(prepared.html, {
-    allowedTags: ['p', 'br', 'h1', 'h2', 'h3', 'h4', 'strong', 'b', 'em', 'i', 'u', 's', 'blockquote',
-      'ul', 'ol', 'li', 'a', 'hr', 'span', 'section'],
-    allowedAttributes: { a: ['href'], span: ['data-oa-image-placeholder'] }, allowedSchemes: ['https', 'http'],
+    allowedTags: ['p', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'blockquote',
+      'ul', 'ol', 'li', 'a', 'hr', 'span', 'section', 'div', 'pre', 'code', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th',
+      'figure', 'figcaption', 'caption'],
+    allowedAttributes: { '*': ['style'], a: ['href'], span: ['data-oa-image-placeholder'],
+      td: ['colspan', 'rowspan'], th: ['colspan', 'rowspan', 'scope'], code: ['class'] },
+    allowedClasses: { code: [/^language-[a-z0-9_+-]+$/i] },
+    allowedStyles: { '*': TEMPLATE_STYLES }, allowedSchemes: ['https', 'http'],
   })
   const result = prepared.replacements.size ? restoreHtmlImages(clean, prepared.replacements) : clean
   return juice.inlineContent(`<section>${result}</section>`, ARTICLE_CSS)
